@@ -33,7 +33,7 @@ Name:           opendisplay
 # so a release tag's spec names that tag. Keep the markers on their own lines:
 # RPM takes a trailing comment as part of the value.
 # x-release-please-start-version
-Version:        1.36.0
+Version:        1.12.0
 # x-release-please-end
 Release:        1%{?dist}
 Summary:        Use phones, tablets and computers as extra displays
