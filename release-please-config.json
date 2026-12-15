@@ -24,6 +24,10 @@
           "type": "toml",
           "path": "windows/Cargo.lock",
           "jsonpath": "$.package[?(!@.source)].version"
+        },
+        {
+          "type": "generic",
+          "path": "linux/packaging/rpm/opendisplay.spec"
         }
       ]
     }

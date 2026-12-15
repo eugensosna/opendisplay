@@ -1,13 +1,13 @@
 ---
 title: Install the Linux sender
 nav: Install
-description: Install od-sender, the OpenDisplay Linux sender, from the prebuilt x86_64 or aarch64 tarball, as an Arch / Omarchy package, or from source.
+description: Install od-sender, the OpenDisplay Linux sender, from the prebuilt x86_64 or aarch64 tarball, as an Arch / Omarchy package, as an RPM, or from source.
 order: 1
 updated: 2026-10-22
 ---
 
-There are three ways to install `od-sender`. The tarball and the Arch package
-both come with a desktop entry and a `systemd --user` unit for
+There are four ways to install `od-sender`. The tarball, the Arch package and the
+RPMs come with a desktop entry and a `systemd --user` unit for
 [starting on login](/docs/linux/usage/#start-on-login).
 
 ## Prebuilt tarball (any distribution)
@@ -64,6 +64,31 @@ tests take about 2.5 minutes on an 8-core M1 Pro, longer on smaller machines.
 
 To **update**, run `git pull && makepkg -si` in the same directory. An AUR
 package follows once AUR registration reopens.
+
+## Fedora / CentOS Stream: build the RPMs
+
+`linux/packaging/rpm/opendisplay.spec` builds the release tag into two
+packages, `opendisplay-sender` and `opendisplay-receiver`, each with its
+desktop entry and `systemd --user` unit. The build downloads the Rust crates,
+so it needs network access:
+
+```sh
+# CentOS Stream / RHEL only: sudo dnf install epel-release && sudo dnf config-manager --set-enabled crb
+sudo dnf install git rpm-build rpmdevtools dnf-plugins-core
+git clone https://github.com/peetzweg/opendisplay
+cd opendisplay/linux/packaging/rpm
+sudo dnf builddep opendisplay.spec
+spectool -g -R opendisplay.spec
+rpmbuild -ba opendisplay.spec
+sudo dnf install ~/rpmbuild/RPMS/$(uname -m)/opendisplay-{sender,receiver}-1*.rpm
+```
+
+CentOS Stream 9 builds the sender only: its GTK is too old for the receiver.
+With the distribution's `ffmpeg-free` the sender uses the slower built-in
+OpenH264 encoder; [RPM Fusion](https://rpmfusion.org)'s `ffmpeg` brings x264,
+without a rebuild. On CentOS Stream 10 the receiver **needs** RPM Fusion's
+`ffmpeg` (`sudo dnf install ffmpeg --allowerasing`) to decode video. If it
+still reports no H.264 decoder afterwards, delete `~/.cache/gstreamer-1.0`.
 
 ## From source
 
