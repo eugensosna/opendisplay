@@ -1,7 +1,7 @@
 # Single RPM package (`opendisplay`) built by CI from the checked-out tree,
 # not from a GitHub tag tarball: .github/workflows/linux-release.yml runs it
 # on every release and on pull requests that touch the Linux build.
-# opendisplay_copy.spec is the same package built from a published tag
+# opendisplay.spec is the same package built from a published tag
 # (Copr, by hand); keep the two in step.
 #
 #   od_version:      the app version the binaries report (`1.34.0`, or

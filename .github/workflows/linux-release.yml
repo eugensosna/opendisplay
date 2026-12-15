@@ -287,6 +287,14 @@ jobs:
             echo "::error::tag $TAG does not match workspace version $crate (linux/Cargo.toml)"
             exit 1
           fi
+          # release-please bumps opendisplay.spec (the Copr spec) in the same
+          # release PR; a tag whose spec names another version builds the
+          # wrong Source0 there.
+          spec="$(sed -n 's/^Version:[[:space:]]*//p' linux/packaging/rpm/opendisplay.spec)"
+          if [ "${TAG#v}" != "$spec" ]; then
+            echo "::error::tag $TAG does not match Version $spec (linux/packaging/rpm/opendisplay.spec)"
+            exit 1
+          fi
           echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
 
       # rpmbuild runs %check too: the unit tests and the loopback receiver

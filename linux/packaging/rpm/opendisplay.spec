@@ -29,7 +29,12 @@
 %global _lto_cflags %{nil}
 
 Name:           opendisplay
+# release-please sets Version in the release PR (release-please-config.json),
+# so a release tag's spec names that tag. Keep the markers on their own lines:
+# RPM takes a trailing comment as part of the value.
+# x-release-please-start-version
 Version:        1.36.0
+# x-release-please-end
 Release:        1%{?dist}
 Summary:        Use phones, tablets and computers as extra displays
 # OpenDisplay itself. Bundled crates and codecs are listed in
