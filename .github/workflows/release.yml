@@ -48,7 +48,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # On an API error gh prints the error JSON, so keep only a tag.
+          # On an API error gh prints the error JSON, so keep only a tag. 
           tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || tag=""
           echo "latest=$tag" >> "$GITHUB_OUTPUT"
