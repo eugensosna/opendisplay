@@ -51,7 +51,7 @@ use and about 60 ms of latency, against ~20 ms for a phone.
 
 ## Install
 
-Two ways, both from the [latest OpenDisplay release](https://github.com/peetzweg/opendisplay/releases/latest). Linux ships in
+Prebuilt, as a package or from source, all from the [latest OpenDisplay release](https://github.com/peetzweg/opendisplay/releases/latest). Linux ships in
 every release, with the same version number as the Mac and iOS apps.
 
 ### Prebuilt tarball (any distribution)
@@ -95,6 +95,31 @@ makepkg -si
 tests take about 2.5 minutes on an 8-core M1 Pro, longer on smaller
 machines. To update, run `git pull && makepkg -si` in the same directory.
 (An AUR package follows once AUR registration reopens.)
+
+### Fedora / CentOS Stream: build the RPMs
+
+`linux/packaging/rpm/opendisplay.spec` builds the release tag into two
+packages, `opendisplay-sender` and `opendisplay-receiver`, each with its
+desktop entry and `systemd --user` unit. The build downloads the Rust crates,
+so it needs network access:
+
+```sh
+# CentOS Stream / RHEL only: sudo dnf install epel-release && sudo dnf config-manager --set-enabled crb
+sudo dnf install git rpm-build rpmdevtools dnf-plugins-core
+git clone https://github.com/peetzweg/opendisplay
+cd opendisplay/linux/packaging/rpm
+sudo dnf builddep opendisplay.spec
+spectool -g -R opendisplay.spec
+rpmbuild -ba opendisplay.spec
+sudo dnf install ~/rpmbuild/RPMS/$(uname -m)/opendisplay-{sender,receiver}-1*.rpm
+```
+
+CentOS Stream 9 builds the sender only: its GTK is too old for the receiver.
+With the distribution's `ffmpeg-free` the sender uses the slower built-in
+OpenH264 encoder; [RPM Fusion](https://rpmfusion.org)'s `ffmpeg` brings x264,
+without a rebuild. On CentOS Stream 10 the receiver **needs** RPM Fusion's
+`ffmpeg` (`sudo dnf install ffmpeg --allowerasing`) to decode video. If it
+still reports no H.264 decoder afterwards, delete `~/.cache/gstreamer-1.0`.
 
 ### From source
 

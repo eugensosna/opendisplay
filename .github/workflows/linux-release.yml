@@ -26,6 +26,7 @@ on:
       - "linux/packaging/ffmpeg/**"
       - "linux/packaging/flatpak/**"
       - "linux/packaging/tarball/**"
+      - "linux/packaging/rpm/**"
       - "linux/packaging/*.sh"
       - "linux/packaging/*.py"
       - "linux/Cargo.*"
@@ -239,12 +240,83 @@ jobs:
           arch: ${{ matrix.arch }}
           cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('linux/Cargo.lock') }}
 
+  # Sender and receiver as one Fedora RPM (`opendisplay`), built by
+  # linux/packaging/rpm/build-release.sh with release.spec against the
+  # Fedora release's own FFmpeg (ffmpeg-free), GTK 4 and GStreamer. Those
+  # sonames change between Fedora releases, so there is one RPM per
+  # supported release: keep this list in step with the `release` job's
+  # Verify assets step and release.yml's publish-latest check.
+  rpm:
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ["44", "45"]
+        arch: [x86_64, aarch64]
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    name: opendisplay rpm (fc${{ matrix.fedora }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    container:
+      image: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      # Without git in the image, actions/checkout downloads a tree with no
+      # .git, and build-release.sh needs `git archive`.
+      - name: Install git
+        run: dnf -y install git
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+
+      # Same rule as the tarball: a tag must match the workspace version.
+      - name: Version
+        run: |
+          crate="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' linux/Cargo.toml)"
+          if [ -z "$TAG" ]; then
+            git config --global --add safe.directory "$GITHUB_WORKSPACE"
+            echo "VERSION=${crate}-dev.$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [ "${TAG#v}" != "$crate" ]; then
+            echo "::error::tag $TAG does not match workspace version $crate (linux/Cargo.toml)"
+            exit 1
+          fi
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      # rpmbuild runs %check too: the unit tests and the loopback receiver
+      # test.
+      - name: Build
+        run: linux/packaging/rpm/build-release.sh "$VERSION" "$RUNNER_TEMP/dist"
+
+      # Installs it into this clean Fedora: its runtime dependencies resolve
+      # from the distribution's repositories, and both binaries start.
+      - name: Install and smoke test
+        run: |
+          rpm="$RUNNER_TEMP/dist/opendisplay-fc${{ matrix.fedora }}-${{ matrix.arch }}.rpm"
+          dnf -y install "$rpm"
+          od-sender --version
+          od-receiver --version
+          [ "$(od-sender --version)" = "od-sender $VERSION" ] || {
+            echo "::error::--version says '$(od-sender --version)', want od-sender $VERSION"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opendisplay-fc${{ matrix.fedora }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+
   # Attaches the Linux artifacts to the release release-please created for
   # the tag (the Mac job attaches its DMGs to the same release in parallel)
   # and appends the Linux section to its notes. Only when called with a tag:
   # pull requests and manual runs stop after the builds.
   release:
-    needs: [build, flatpak]
+    needs: [build, flatpak, rpm]
     if: ${{ inputs.tag }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -268,10 +340,15 @@ jobs:
           sparse-checkout: linux/packaging/ffmpeg
 
       # Called from release.yml, the run also holds the Windows zips: take
-      # only the tarballs and the Flatpak bundles.
+      # only the tarballs, the RPMs and the Flatpak bundles.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: od-sender-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: opendisplay-fc*
           path: dist
           merge-multiple: true
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -298,6 +375,10 @@ jobs:
           for arch in x86_64 aarch64; do
             want+="od-sender-${arch}-unknown-linux-gnu.tar.gz od-sender-${arch}-unknown-linux-gnu.tar.gz.sha256 "
             want+="od-receiver-${arch}.flatpak od-receiver-${arch}.flatpak.sha256 "
+            # The `rpm` job's matrix.
+            for fc in 44 45; do
+              want+="opendisplay-fc${fc}-${arch}.rpm opendisplay-fc${fc}-${arch}.rpm.sha256 "
+            done
           done
           for f in $want; do
             [ -f "$f" ] || { echo "::error::missing $f"; exit 1; }
@@ -361,6 +442,14 @@ jobs:
           \`\`\`
 
           \`linux/packaging/arch/opendisplay-receiver\` next to it builds the receiver the same way.
+
+          **Fedora 44 / 45:** one package with both \`od-sender\` and \`od-receiver\`, built against Fedora's own FFmpeg, GTK 4 and GStreamer. Pick the file for your Fedora release and architecture (\`opendisplay-fc45-x86_64.rpm\`, \`opendisplay-fc44-aarch64.rpm\`, …):
+
+          \`\`\`sh
+          sudo dnf install ./opendisplay-fc\$(rpm -E %fedora)-\$(uname -m).rpm
+          \`\`\`
+
+          The receiver needs an H.264 decoder for GStreamer: \`gstreamer1-plugin-openh264\` from Fedora's Cisco repository (recommended by the package). Fedora's FFmpeg has no x264, so the sender encodes with its built-in OpenH264.
 
           **Receiver, any distribution incl. SteamOS:** \`flatpak install --user od-receiver-x86_64.flatpak\` (or \`od-receiver-aarch64.flatpak\`), then start "OpenDisplay Receiver". It fills the screen when a sender connects.
 

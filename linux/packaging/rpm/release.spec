@@ -1,0 +1,226 @@
+# Single RPM package (`opendisplay`) built by CI from the checked-out tree,
+# not from a GitHub tag tarball: .github/workflows/linux-release.yml runs it
+# on every release and on pull requests that touch the Linux build.
+# opendisplay_copy.spec is the same package built from a published tag
+# (Copr, by hand); keep the two in step.
+#
+#   od_version:      the app version the binaries report (`1.34.0`, or
+#                    `1.34.0-dev.abc1234` for a build that is not a release)
+#   od_rpm_version:  the RPM Version (`1.34.0`, `1.34.0~dev.abc1234`; RPM
+#                    forbids `-`, and `~` sorts before the release)
+#
+#   ver=1.34.0
+#   git archive --prefix="opendisplay-$ver/" -o ~/rpmbuild/SOURCES/opendisplay-$ver.tar.gz HEAD
+#   sudo dnf builddep linux/packaging/rpm/release.spec
+#   rpmbuild -ba -D "od_version $ver" -D "od_rpm_version $ver" linux/packaging/rpm/release.spec
+#
+# %%prep downloads the crates Cargo.lock names, so the build needs network
+# access.
+
+# Defaults only so `dnf builddep` can parse the spec without them.
+%{!?od_version:%global od_version 0.0.0}
+%{!?od_rpm_version:%global od_rpm_version %{od_version}}
+
+%bcond_without sender
+%bcond_without receiver
+
+%if %{without sender} && %{without receiver}
+%{error:At least one of sender or receiver must be enabled}
+%endif
+
+# The cargo release profile handles LTO; GCC's would only reach OpenH264.
+%global _lto_cflags %{nil}
+
+Name:           opendisplay
+Version:        %{od_rpm_version}
+Release:        1%{?dist}
+Summary:        Use phones, tablets and computers as extra displays
+# OpenDisplay itself. Bundled crates and OpenH264 are listed in
+# THIRD-PARTY-LICENSES.txt.
+License:        GPL-3.0-only
+URL:            https://opendisplay.app
+# `git archive --prefix=%{name}-%{version}/` of the commit being built.
+Source0:        %{name}-%{version}.tar.gz
+
+ExclusiveArch:  x86_64 aarch64
+
+BuildRequires:  cargo
+BuildRequires:  rust >= 1.85
+BuildRequires:  gcc
+BuildRequires:  gcc-c++
+BuildRequires:  pkgconf-pkg-config
+BuildRequires:  python3
+BuildRequires:  desktop-file-utils
+BuildRequires:  systemd-rpm-macros
+
+%if %{with sender}
+BuildRequires:  pkgconfig(libavcodec)
+BuildRequires:  pkgconfig(libavformat)
+BuildRequires:  pkgconfig(libavutil)
+BuildRequires:  pkgconfig(libswscale)
+BuildRequires:  pkgconfig(libpipewire-0.3)
+# bindgen for FFmpeg and PipeWire bindings
+BuildRequires:  clang
+BuildRequires:  clang-devel
+%ifarch x86_64
+# OpenH264 assembly for fallback encoding
+BuildRequires:  nasm
+%endif
+%endif
+
+%if %{with receiver}
+BuildRequires:  pkgconfig(gtk4) >= 4.14
+BuildRequires:  pkgconfig(gstreamer-1.0)
+BuildRequires:  pkgconfig(gstreamer-allocators-1.0)
+BuildRequires:  pkgconfig(gstreamer-app-1.0)
+BuildRequires:  pkgconfig(gstreamer-gl-1.0)
+BuildRequires:  pkgconfig(gstreamer-video-1.0)
+# %%check: decode tests skip unless GStreamer plugins are present.
+BuildRequires:  gstreamer1-plugins-base
+BuildRequires:  gstreamer1-plugins-bad-free
+%endif
+
+Requires:       hicolor-icon-theme
+%if %{with sender}
+Recommends:     usbmuxd
+%endif
+%if %{with receiver}
+# GStreamer plugins loaded dynamically at runtime: appsrc, decodebin3,
+# glsinkbin, and h264parse.
+Requires:       gstreamer1-plugins-base%{?_isa}
+Requires:       gstreamer1-plugins-bad-free%{?_isa}
+# H.264 decoder plugin available via Fedora's Cisco OpenH264 repository.
+Recommends:     gstreamer1-plugin-openh264%{?_isa}
+%endif
+
+%description
+OpenDisplay turns iPhones, iPads, Android devices, Macs and Linux machines
+into extra displays, over the local network or a USB cable.
+
+Includes od-sender (extend a Wayland or X11 desktop onto another device) and
+od-receiver (use this screen as an extra display via a GTK 4 window and
+GStreamer). For H.264 decoding in od-receiver, install
+gstreamer1-plugin-openh264 if not already present, and clear
+~/.cache/gstreamer-1.0 if GStreamer does not detect a newly installed plugin.
+
+# Keep the same build environment across sections so Cargo does not rebuild
+# unnecessarily, while preserving debuginfo symbols for RPM debuginfo packages.
+%global cargo_env %{expand:
+%{?set_build_flags}
+export RUSTFLAGS="%{?build_rustflags}%{!?build_rustflags:-Cdebuginfo=2}"
+export CARGO_PROFILE_RELEASE_STRIP=none
+export CARGO_HOME="%{_builddir}/%{name}-%{version}/.cargo-home"
+export CARGO_TARGET_DIR=target
+export OD_SENDER_VERSION="%{od_version}" OD_RECEIVER_VERSION="%{od_version}"
+}
+%global cargo_packages %{?with_sender:-p od-sender} %{?with_receiver:-p od-receiver}
+
+%prep
+%autosetup -n %{name}-%{version}
+%{cargo_env}
+(
+  cd linux
+  cargo fetch --locked
+)
+
+%build
+%{cargo_env}
+(
+  cd linux
+  cargo build --frozen --release %{?_smp_mflags} %{cargo_packages}
+  export CARGO_NET_OFFLINE=true
+%if %{with sender}
+  python3 -I packaging/third-party-licenses.py . --package od-sender > ../THIRD-PARTY-LICENSES.sender.txt
+%endif
+%if %{with receiver}
+  python3 -I packaging/third-party-licenses.py . --package od-receiver > ../THIRD-PARTY-LICENSES.receiver.txt
+%endif
+)
+
+%install
+%if %{with sender}
+pkg=linux/packaging/arch/opendisplay-sender
+install -Dpm755 linux/target/release/od-sender %{buildroot}%{_bindir}/od-sender
+# As in packaging/tarball/install.sh: Exec=/ExecStart= must name the installed
+# binary by its absolute path (KDE Plasma <= 6.7 lets only the program a
+# desktop entry's Exec= names create outputs, compared by path).
+sed "s#^Exec=/usr/bin/od-sender#Exec=%{_bindir}/od-sender#" $pkg/od-sender.desktop |
+  install -Dm644 /dev/stdin %{buildroot}%{_datadir}/applications/od-sender.desktop
+install -Dpm644 public/icon-256.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/od-sender.png
+sed "s#^ExecStart=/usr/bin/od-sender#ExecStart=%{_bindir}/od-sender#" $pkg/od-sender@.service |
+  install -Dm644 /dev/stdin %{buildroot}%{_userunitdir}/od-sender@.service
+install -Dpm644 THIRD-PARTY-LICENSES.sender.txt \
+  %{buildroot}%{_docdir}/%{name}/THIRD-PARTY-LICENSES.sender.txt
+%endif
+%if %{with receiver}
+pkg=linux/packaging/arch/opendisplay-receiver
+id=app.opendisplay.Receiver
+install -Dpm755 linux/target/release/od-receiver %{buildroot}%{_bindir}/od-receiver
+sed "s#^Exec=/usr/bin/od-receiver#Exec=%{_bindir}/od-receiver#" $pkg/$id.desktop |
+  install -Dm644 /dev/stdin %{buildroot}%{_datadir}/applications/$id.desktop
+install -Dpm644 public/icon-256.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/$id.png
+sed "s#^ExecStart=/usr/bin/od-receiver#ExecStart=%{_bindir}/od-receiver#" $pkg/od-receiver.service |
+  install -Dm644 /dev/stdin %{buildroot}%{_userunitdir}/od-receiver.service
+install -Dpm644 THIRD-PARTY-LICENSES.receiver.txt \
+  %{buildroot}%{_docdir}/%{name}/THIRD-PARTY-LICENSES.receiver.txt
+%endif
+
+%check
+desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop
+# The rewrites in %%install must have hit: entries and units name the
+# installed binaries.
+%if %{with sender}
+grep -q '^Exec=%{_bindir}/od-sender ' %{buildroot}%{_datadir}/applications/od-sender.desktop
+grep -q '^ExecStart=%{_bindir}/od-sender ' %{buildroot}%{_userunitdir}/od-sender@.service
+%endif
+%if %{with receiver}
+grep -qx 'Exec=%{_bindir}/od-receiver' %{buildroot}%{_datadir}/applications/app.opendisplay.Receiver.desktop
+grep -qx 'ExecStart=%{_bindir}/od-receiver' %{buildroot}%{_userunitdir}/od-receiver.service
+%endif
+%{cargo_env}
+(
+  cd linux
+  # Unit tests and loopback receiver test run without a compositor or network.
+  cargo test --frozen --release %{?_smp_mflags} %{cargo_packages}
+)
+
+%post
+%if %{with sender}
+%systemd_user_post od-sender@.service
+%endif
+%if %{with receiver}
+%systemd_user_post od-receiver.service
+%endif
+
+# No daemon-reload here: systemd's own file triggers on %%{_userunitdir}
+# reload (and restart) user managers on install, upgrade and removal.
+%preun
+%if %{with sender}
+%systemd_user_preun od-sender@.service
+%endif
+%if %{with receiver}
+%systemd_user_preun od-receiver.service
+%endif
+
+%files
+%license LICENSE
+%doc PROTOCOL.md
+%if %{with sender}
+%doc %{_docdir}/%{name}/THIRD-PARTY-LICENSES.sender.txt
+%{_bindir}/od-sender
+%{_datadir}/applications/od-sender.desktop
+%{_datadir}/icons/hicolor/256x256/apps/od-sender.png
+%{_userunitdir}/od-sender@.service
+%endif
+%if %{with receiver}
+%doc %{_docdir}/%{name}/THIRD-PARTY-LICENSES.receiver.txt
+%{_bindir}/od-receiver
+%{_datadir}/applications/app.opendisplay.Receiver.desktop
+%{_datadir}/icons/hicolor/256x256/apps/app.opendisplay.Receiver.png
+%{_userunitdir}/od-receiver.service
+%endif
+
+%changelog
+* Tue Dec 15 2026 OpenDisplay contributors - %{od_rpm_version}-1
+- Built by the OpenDisplay release workflow; application changes are in the
+  project's CHANGELOG.md

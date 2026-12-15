@@ -18,6 +18,7 @@ release workflow handles these artifacts:
 | iPhone and iPad receiver | `OpenSidecariOS` | One universal build uploaded to TestFlight |
 | Linux sender | `linux/crates/od-sender` | `od-sender-{x86_64,aarch64}-unknown-linux-gnu.tar.gz` (static FFmpeg) on the same GitHub release |
 | Linux receiver | `linux/crates/od-receiver` | `od-receiver-{x86_64,aarch64}.flatpak` on the same GitHub release |
+| Linux sender + receiver (Fedora) | `linux/packaging/rpm/release.spec` | `opendisplay-fc{44,45}-{x86_64,aarch64}.rpm` on the same GitHub release |
 | Windows receiver (beta) | `windows/receiver` | `od-receiver-{x86_64,aarch64}-pc-windows-msvc.zip` (unsigned `od-receiver.exe`, `README.txt`, licences) on the same GitHub release |
 | Android receiver | `Android/` (Gradle) | Signed `OpenDisplay-Android.apk` plus its `.sha256` on GitHub Releases, and an App Bundle uploaded to a Google Play testing track |
 

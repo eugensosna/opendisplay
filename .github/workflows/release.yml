@@ -159,7 +159,7 @@ jobs:
           export APP_MARKETING_VERSION="${TAG_NAME#v}"
           bundle exec fastlane ios beta
 
-  # Linux sender tarballs and receiver Flatpak bundles, attached to the same
+  # Linux sender tarballs, Fedora RPMs and receiver Flatpak bundles, attached to the same
   # GitHub release; the job also appends the Linux install notes to it. One
   # version for every platform: the tag above is the Linux version too.
   build-linux:
@@ -540,6 +540,9 @@ jobs:
           for arch in x86_64 aarch64; do
             want+=" od-sender-${arch}-unknown-linux-gnu.tar.gz od-sender-${arch}-unknown-linux-gnu.tar.gz.sha256"
             want+=" od-receiver-${arch}.flatpak od-receiver-${arch}.flatpak.sha256"
+            for fc in 44 45; do  # linux-release.yml's `rpm` matrix
+              want+=" opendisplay-fc${fc}-${arch}.rpm opendisplay-fc${fc}-${arch}.rpm.sha256"
+            done
             [ "$WINDOWS" = false ] ||
               want+=" od-receiver-${arch}-pc-windows-msvc.zip od-receiver-${arch}-pc-windows-msvc.zip.sha256"
           done
